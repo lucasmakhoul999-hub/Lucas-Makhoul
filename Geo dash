@@ -1,0 +1,274 @@
+<!--
+Geometry Dash — Single-file HTML clone
+Save this file as `geometry_dash.html` and open it in a modern browser (Chrome, Firefox, Edge, Safari).
+Controls: Space / Arrow Up to jump, click/tap to jump, press R to restart after game over.
+
+This is a small, readable implementation using a <canvas>. Feel free to modify jump height, speed, spawn rate and colors.
+-->
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>Geometry Dash — Mini Clone</title>
+  <style>
+    :root{--bg:#111827;--ground:#0ea5a4;--player:#fb7185;--ob:#f59e0b;--accent:#60a5fa}
+    *{box-sizing:border-box}
+    html,body{height:100%;margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial}
+    body{display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,#0f172a 0%, #071024 100%);color:#e6eef8}
+    .wrap{width:900px;max-width:95vw;margin:20px}
+    header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+    h1{font-size:18px;margin:0}
+    .controls{font-size:13px;opacity:0.9}
+    canvas{width:100%;height:auto;border-radius:10px;background:linear-gradient(180deg,#0b1220,#071225);display:block}
+    .footer{margin-top:8px;color:#cbd5e1;font-size:13px}
+    .hint{opacity:0.8}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Geometry Dash — Mini Clone</h1>
+      <div class="controls">Space / ↑ to jump • Click/tap to jump • Press R to restart</div>
+    </header>
+
+    <canvas id="game" width="900" height="380" aria-label="Geometry Dash clone"></canvas>
+
+    <div class="footer">
+      <div class="hint">Tip: speed increases over time. Modify variables at the top of the script to tweak difficulty.</div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  // --- Configuration: tweak these to change difficulty / look ---
+  const CONFIG = {
+    gravity: 1500,            // pixels/sec^2
+    jumpVelocity: -580,       // pixels/sec (negative = up)
+    startSpeed: 430,         // obstacle horizontal speed px/sec
+    speedIncrease: 8,         // how fast speed increases per second
+    obstacleSpawnMin: 0.9,    // seconds
+    obstacleSpawnMax: 1.6,    // seconds
+    groundHeight: 90,
+    playerSize: 40,
+    canvasWidth: 900,
+    canvasHeight: 380
+  };
+
+  // --- Setup canvas and context ---
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d', { alpha: false });
+
+  // Resize canvas to fit iPad screen while keeping aspect ratio
+  function resizeCanvas(){
+    const dpr = window.devicePixelRatio || 1;
+    const maxW = window.innerWidth;
+    const maxH = window.innerHeight * 0.9;
+    const scale = Math.min(maxW / CONFIG.canvasWidth, maxH / CONFIG.canvasHeight);
+    canvas.style.width = CONFIG.canvasWidth * scale + 'px';
+    canvas.style.height = CONFIG.canvasHeight * scale + 'px';
+    canvas.width = Math.floor(CONFIG.canvasWidth * dpr);
+    canvas.height = Math.floor(CONFIG.canvasHeight * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  resizeCanvas();
+  window.addEventListener('resize', resizeCanvas);
+
+  // --- Game state ---
+  let lastTime = 0;
+  let elapsed = 0;
+  let gameSpeed = CONFIG.startSpeed;
+  let spawnTimer = 0;
+  let nextSpawn = randRange(CONFIG.obstacleSpawnMin, CONFIG.obstacleSpawnMax);
+  let obstacles = [];
+  let running = false;
+  let gameOver = false;
+  let distance = 0; // score by distance
+
+  // --- Player ---
+  const player = {
+    x: 120,
+    y: canvas.height - CONFIG.groundHeight - CONFIG.playerSize,
+    vy: 0,
+    w: CONFIG.playerSize,
+    h: CONFIG.playerSize,
+    color: getComputedStyle(document.documentElement).getPropertyValue('--player') || '#fb7185',
+    onGround() { return Math.abs(this.y - (canvas.height - CONFIG.groundHeight - this.h)) < 1; }
+  };
+
+  // Utility
+  function randRange(a,b){ return a + Math.random()*(b-a); }
+
+  // Obstacles are rectangles of various heights
+  class Obstacle {
+    constructor(x,w,h) {
+      this.x = x;
+      this.w = w;
+      this.h = h;
+      this.y = canvas.height - CONFIG.groundHeight - h;
+      this.color = getComputedStyle(document.documentElement).getPropertyValue('--ob') || '#f59e0b';
+    }
+    update(dt){ this.x -= gameSpeed * dt; }
+    draw(ctx){ ctx.fillStyle = this.color; ctx.fillRect(this.x, this.y, this.w, this.h); }
+    offscreen(){ return this.x + this.w < -20; }
+  }
+
+  function spawnObstacle(){
+    const w = Math.round(randRange(28, 56));
+    const h = Math.round(randRange(28, 120));
+    const x = canvas.width + 20;
+    obstacles.push(new Obstacle(x,w,h));
+  }
+
+  // Collision detection AABB
+  function collides(a,b){
+    return !(a.x + a.w < b.x || a.x > b.x + b.w || a.y + a.h < b.y || a.y > b.y + b.h);
+  }
+
+  // Input — allow space/up and click/touch
+  function doJump(){
+    if (gameOver) return;
+    if (!running) { start(); return; }
+    if (player.onGround()){
+      player.vy = CONFIG.jumpVelocity;
+      // small visual/feedback could be added
+    }
+  }
+  window.addEventListener('keydown', e => {
+    if (e.code === 'Space' || e.code === 'ArrowUp') { e.preventDefault(); doJump(); }
+    if (e.key.toLowerCase() === 'r' && gameOver) reset();
+  });
+  canvas.addEventListener('mousedown', e => { doJump(); });
+  canvas.addEventListener('touchstart', e => { e.preventDefault(); doJump(); }, { passive:false });
+
+  // iPad Safari: allow audio & gameplay without double-tap zoom
+  document.body.style.touchAction = 'manipulation'; });
+  canvas.addEventListener('touchstart', e => { e.preventDefault(); doJump(); }, {passive:false});
+
+  // Start / reset
+  function start(){
+    running = true; gameOver = false; lastTime = performance.now();
+    obstacles = []; spawnTimer = 0; nextSpawn = randRange(CONFIG.obstacleSpawnMin, CONFIG.obstacleSpawnMax);
+    gameSpeed = CONFIG.startSpeed; distance = 0; player.y = canvas.height - CONFIG.groundHeight - player.h; player.vy = 0;
+    requestAnimationFrame(loop);
+  }
+  function reset(){ running = false; start(); }
+
+  // Main loop
+  function loop(ts){
+    if (!running) return;
+    if (!lastTime) lastTime = ts;
+    const dt = Math.min((ts - lastTime) / 1000, 0.05); // clamp large dt
+    lastTime = ts;
+    elapsed += dt;
+
+    // update speed over time
+    gameSpeed += CONFIG.speedIncrease * dt;
+
+    // spawn obstacles
+    spawnTimer += dt;
+    if (spawnTimer >= nextSpawn){ spawnObstacle(); spawnTimer = 0; nextSpawn = randRange(CONFIG.obstacleSpawnMin, CONFIG.obstacleSpawnMax); }
+
+    // update player physics
+    player.vy += CONFIG.gravity * dt;
+    player.y += player.vy * dt;
+    const groundY = canvas.height - CONFIG.groundHeight - player.h;
+    if (player.y > groundY){ player.y = groundY; player.vy = 0; }
+
+    // update obstacles
+    obstacles.forEach(o => o.update(dt));
+    obstacles = obstacles.filter(o => !o.offscreen());
+
+    // collision
+    for (const o of obstacles){
+      if (collides(player, o)){
+        running = false; gameOver = true; break;
+      }
+    }
+
+    // scoring — distance traveled
+    distance += gameSpeed * dt;
+
+    draw();
+
+    if (!gameOver) requestAnimationFrame(loop);
+    else drawGameOver();
+  }
+
+  // Draw scene
+  function draw(){
+    // clear
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+
+    // background simple parallax
+    drawBackground();
+
+    // ground
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--ground') || '#0ea5a4';
+    ctx.fillRect(0, canvas.height - CONFIG.groundHeight, canvas.width, CONFIG.groundHeight);
+
+    // obstacles
+    obstacles.forEach(o => o.draw(ctx));
+
+    // player
+    ctx.fillStyle = player.color;
+    // draw a geometric shape like a diamond inside a square to feel more 'geometry'
+    ctx.fillRect(player.x, player.y, player.w, player.h);
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    ctx.fillRect(player.x + 6, player.y + 6, player.w - 12, player.h - 12);
+
+    // HUD
+    ctx.fillStyle = '#e6eef8'; ctx.font = '600 18px system-ui, sans-serif'; ctx.textAlign = 'left';
+    ctx.fillText('Score: ' + Math.floor(distance), 14, 28);
+    ctx.font = '13px system-ui, sans-serif'; ctx.fillStyle = 'rgba(230,238,248,0.9)';
+    ctx.fillText('Speed: ' + Math.round(gameSpeed) + ' px/s', 14, 46);
+
+    // small play hint if not started
+    if (!running && !gameOver){
+      ctx.fillStyle = 'rgba(230,238,248,0.12)'; ctx.fillRect(canvas.width/2 - 170, canvas.height/2 - 40, 340, 72);
+      ctx.fillStyle = '#e6eef8'; ctx.textAlign = 'center'; ctx.font = '700 20px system-ui, sans-serif';
+      ctx.fillText('Click / Press Space to start and jump', canvas.width/2, canvas.height/2 - 6);
+      ctx.font = '13px system-ui, sans-serif'; ctx.fillText('Avoid obstacles — press R to restart after death', canvas.width/2, canvas.height/2 + 16);
+    }
+  }
+
+  // Draw simple parallax background
+  function drawBackground(){
+    // sky gradient (painted by body background) — we add shapes
+    // moving repeating triangles for a geometric feel
+    const count = 6;
+    for (let i=0;i<count;i++){
+      const offset = ((elapsed * 0.06) + i*0.2) % 1;
+      const x = (offset * canvas.width) - 120;
+      const size = 120 + i*12;
+      ctx.save(); ctx.globalAlpha = 0.06; ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--accent') || '#60a5fa';
+      ctx.beginPath(); ctx.moveTo(x, 40); ctx.lineTo(x + size/2, 40 + size); ctx.lineTo(x - size/2, 40 + size); ctx.closePath(); ctx.fill(); ctx.restore();
+    }
+  }
+
+  function drawGameOver(){
+    // overlay
+    ctx.fillStyle = 'rgba(3,7,18,0.64)'; ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.font = '800 34px system-ui, sans-serif';
+    ctx.fillText('Game Over', canvas.width/2, canvas.height/2 - 10);
+    ctx.font = '600 18px system-ui, sans-serif'; ctx.fillText('Score: ' + Math.floor(distance), canvas.width/2, canvas.height/2 + 22);
+    ctx.font = '14px system-ui, sans-serif'; ctx.fillText('Click or press R to restart', canvas.width/2, canvas.height/2 + 52);
+  }
+
+  // show initial frame
+  draw();
+
+  // iPad hint overlay
+  if (/iPad|iPhone|iPod/.test(navigator.userAgent)){
+    console.log('iOS detected: tap screen to jump');
+  }
+
+  // expose a few debug functions to window for tinkering
+  window.GD = { start, reset, config: CONFIG };
+})();
+</script>
+</body>
+</html>
+
